@@ -1,0 +1,687 @@
+// TeachOne database schema (PostgreSQL + Prisma)
+// All timestamps are stored in UTC. Availability windows are stored as minutes
+// after local midnight in the tutor's own IANA timezone.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Role {
+  LEARNER
+  GUARDIAN
+  TUTOR
+  MODERATOR
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum TokenType {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+enum EducationLevel {
+  PRIMARY
+  SECONDARY
+  HIGHER_SECONDARY
+  UNDERGRADUATE
+  POSTGRADUATE
+  ADULT
+}
+
+enum ProfileType {
+  ADULT
+  MINOR
+}
+
+enum ConsentStatus {
+  PENDING
+  GRANTED
+  WITHDRAWN
+}
+
+enum VerificationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum GoalStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum Familiarity {
+  COMPLETE_BEGINNER
+  KNOWS_BASICS
+  NEEDS_PROBLEM_HELP
+  EXAM_PREPARATION
+}
+
+enum SessionMode {
+  ONLINE
+}
+
+enum RequestStatus {
+  PENDING
+  ACCEPTED
+  RESCHEDULING_REQUESTED
+  SCHEDULED
+  DECLINED
+  CANCELLED
+}
+
+enum SessionStatus {
+  SCHEDULED
+  AWAITING_CONFIRMATION
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  UNDER_REVIEW
+}
+
+enum AttendanceStatus {
+  ATTENDED
+  ABSENT
+}
+
+enum ModerationStatus {
+  VISIBLE
+  FLAGGED
+  HIDDEN
+}
+
+enum ContributionStatus {
+  CONFIRMED
+  REVOKED
+}
+
+enum BadgeThresholdType {
+  SESSIONS_COMPLETED
+  CONFIRMED_HOURS
+  LANGUAGES_TAUGHT
+  ACTIVE_MONTHS
+}
+
+enum ReportCategory {
+  INAPPROPRIATE_BEHAVIOUR
+  HARASSMENT
+  MISREPRESENTATION
+  UNWANTED_CONTACT
+  INAPPROPRIATE_MATERIAL
+  SAFETY_CONCERN
+  SUSPICIOUS_ACTIVITY
+}
+
+enum ReportStatus {
+  SUBMITTED
+  UNDER_INVESTIGATION
+  ACTION_REQUIRED
+  RESOLVED
+  ESCALATED
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum StoryKind {
+  ILLUSTRATIVE
+  VERIFIED_TESTIMONIAL
+}
+
+enum NotificationType {
+  TUTOR_APPLICATION
+  NEW_REQUEST
+  REQUEST_ACCEPTED
+  REQUEST_DECLINED
+  RESCHEDULING
+  SESSION_UPCOMING
+  SESSION_CANCELLED
+  SESSION_COMPLETION
+  FEEDBACK_REQUEST
+  BADGE_AWARDED
+  SAFETY
+  GENERAL
+}
+
+// ───────────────────────────── Accounts ─────────────────────────────
+
+model User {
+  id                 String        @id @default(cuid())
+  name               String
+  email              String        @unique
+  passwordHash       String
+  role               Role
+  emailVerified      DateTime?
+  accountStatus      AccountStatus @default(ACTIVE)
+  preferredLanguage  String        @default("English")
+  timezone           String        @default("UTC")
+  country            String        @default("")
+  emailNotifications Boolean       @default(true)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  sessions             AuthSession[]
+  tokens               AuthToken[]
+  learnerProfile       LearnerProfile?        @relation("OwnLearnerProfile")
+  guardianLinks        GuardianRelationship[]
+  tutorProfile         TutorProfile?
+  sessionRequestsMade  SessionRequest[]       @relation("RequestedBy")
+  attendances          SessionAttendance[]
+  feedbackGiven        SessionFeedback[]
+  badges               UserBadge[]
+  notifications        Notification[]
+  reportsMade          SafetyReport[]         @relation("Reporter")
+  reportsAgainst       SafetyReport[]         @relation("ReportedUser")
+  reportsAssigned      SafetyReport[]         @relation("AssignedModerator")
+  auditLogs            AuditLog[]
+  campaignsCreated     Campaign[]
+  storiesCreated       Story[]
+  certificates         VolunteerCertificate[]
+  tutorReviews         TutorProfile[]         @relation("TutorReviewer")
+
+  @@index([role])
+  @@index([accountStatus])
+}
+
+model AuthSession {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model AuthToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  type      TokenType
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+model RateLimit {
+  key         String   @id
+  count       Int
+  windowStart DateTime
+}
+
+model PlatformSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// ───────────────────────────── Learners ─────────────────────────────
+
+model LearnerProfile {
+  id                 String         @id @default(cuid())
+  userId             String?        @unique // null for guardian-managed minors
+  guardianId         String? // null for adult learners
+  displayName        String
+  educationLevel     EducationLevel
+  preferredLanguage  String
+  profileType        ProfileType
+  learningGoalsText  String?
+  difficultTopics    String?
+  preferredDuration  Int?
+  preferredTimeSlots String[]       @default([]) // MORNING | AFTERNOON | EVENING | WEEKEND
+  introduction       String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  user             User?                  @relation("OwnLearnerProfile", fields: [userId], references: [id], onDelete: Cascade)
+  guardianLinks    GuardianRelationship[]
+  subjects         LearnerSubject[]
+  goals            LearningGoal[]
+  sessionRequests  SessionRequest[]
+  learningSessions LearningSession[]
+
+  @@index([guardianId])
+}
+
+model LearnerSubject {
+  id               String         @id @default(cuid())
+  learnerProfileId String
+  subjectId        String
+  learnerProfile   LearnerProfile @relation(fields: [learnerProfileId], references: [id], onDelete: Cascade)
+  subject          Subject        @relation(fields: [subjectId], references: [id])
+
+  @@unique([learnerProfileId, subjectId])
+}
+
+model GuardianRelationship {
+  id                String         @id @default(cuid())
+  guardianId        String
+  learnerProfileId  String
+  relationshipType  String
+  consentStatus     ConsentStatus  @default(PENDING)
+  consentRecordedAt DateTime?
+  createdAt         DateTime       @default(now())
+  guardian          User           @relation(fields: [guardianId], references: [id], onDelete: Cascade)
+  learnerProfile    LearnerProfile @relation(fields: [learnerProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([guardianId, learnerProfileId])
+  @@index([learnerProfileId])
+}
+
+// ───────────────────────────── Tutors ─────────────────────────────
+
+model TutorProfile {
+  id                     String             @id @default(cuid())
+  userId                 String             @unique
+  displayName            String?
+  biography              String
+  education              String
+  experienceDescription  String
+  expertise              String?
+  qualifications         String?
+  profileLinks           String?
+  teachingApproach       String?
+  photoUrl               String?
+  yearsExperience        Int                @default(0)
+  teachingLevels         EducationLevel[]   @default([])
+  preferredDuration      Int                @default(60)
+  verificationStatus     VerificationStatus @default(DRAFT)
+  verificationMethod     String?
+  verificationNotes      String?
+  verificationReviewedAt DateTime?
+  reviewedById           String?
+  submittedAt            DateTime?
+  approvalDate           DateTime?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  user                  User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy            User?                   @relation("TutorReviewer", fields: [reviewedById], references: [id])
+  subjects              TutorSubject[]
+  languages             TutorLanguage[]
+  availability          TutorAvailability[]
+  blockedDates          TutorBlockedDate[]
+  sessionRequests       SessionRequest[]
+  learningSessions      LearningSession[]
+  contributions         VolunteerContribution[]
+  campaignRegistrations CampaignRegistration[]
+
+  @@index([verificationStatus])
+}
+
+model SubjectCategory {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  description String    @default("")
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  subjects    Subject[]
+}
+
+model Subject {
+  id           String          @id @default(cuid())
+  name         String
+  slug         String          @unique
+  categoryId   String
+  description  String          @default("")
+  activeStatus Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+  category     SubjectCategory @relation(fields: [categoryId], references: [id])
+
+  tutorSubjects    TutorSubject[]
+  learnerSubjects  LearnerSubject[]
+  goals            LearningGoal[]
+  sessionRequests  SessionRequest[]
+  learningSessions LearningSession[]
+  campaigns        Campaign[]
+
+  @@unique([categoryId, name])
+  @@index([activeStatus])
+}
+
+model TutorSubject {
+  id               String       @id @default(cuid())
+  tutorId          String
+  subjectId        String
+  proficiencyLevel String       @default("PROFICIENT")
+  createdAt        DateTime     @default(now())
+  tutor            TutorProfile @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+  subject          Subject      @relation(fields: [subjectId], references: [id])
+
+  @@unique([tutorId, subjectId])
+  @@index([subjectId])
+}
+
+model TutorLanguage {
+  id               String       @id @default(cuid())
+  tutorId          String
+  language         String
+  proficiencyLevel String       @default("FLUENT")
+  tutor            TutorProfile @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+
+  @@unique([tutorId, language])
+  @@index([language])
+}
+
+model TutorAvailability {
+  id          String       @id @default(cuid())
+  tutorId     String
+  dayOfWeek   Int // 0 = Sunday … 6 = Saturday, in the tutor's timezone
+  startMinute Int // minutes after local midnight
+  endMinute   Int
+  timezone    String
+  isActive    Boolean      @default(true)
+  tutor       TutorProfile @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+
+  @@index([tutorId, dayOfWeek])
+}
+
+model TutorBlockedDate {
+  id      String       @id @default(cuid())
+  tutorId String
+  date    String // YYYY-MM-DD in the tutor's timezone
+  reason  String?
+  tutor   TutorProfile @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+
+  @@unique([tutorId, date])
+}
+
+// ───────────────────────────── Learning ─────────────────────────────
+
+model LearningGoal {
+  id               String         @id @default(cuid())
+  learnerProfileId String
+  subjectId        String?
+  title            String
+  description      String         @default("")
+  targetDate       DateTime?
+  status           GoalStatus     @default(NOT_STARTED)
+  completedAt      DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  learnerProfile   LearnerProfile @relation(fields: [learnerProfileId], references: [id], onDelete: Cascade)
+  subject          Subject?       @relation(fields: [subjectId], references: [id])
+
+  @@index([learnerProfileId])
+  @@index([status])
+}
+
+model SessionRequest {
+  id                     String         @id @default(cuid())
+  learnerProfileId       String
+  requestedById          String
+  tutorId                String
+  subjectId              String
+  requestedTopic         String
+  learningDescription    String
+  familiarity            Familiarity
+  preferredStart         DateTime
+  durationMinutes        Int
+  sessionMode            SessionMode    @default(ONLINE)
+  supervisionAcknowledged Boolean       @default(false)
+  status                 RequestStatus  @default(PENDING)
+  proposedStart          DateTime?
+  tutorMessage           String?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+  learnerProfile         LearnerProfile @relation(fields: [learnerProfileId], references: [id], onDelete: Cascade)
+  requestedBy            User           @relation("RequestedBy", fields: [requestedById], references: [id])
+  tutor                  TutorProfile   @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+  subject                Subject        @relation(fields: [subjectId], references: [id])
+  session                LearningSession?
+
+  @@index([tutorId, status])
+  @@index([learnerProfileId, status])
+}
+
+model LearningSession {
+  id                                    String            @id @default(cuid())
+  sessionRequestId                      String            @unique
+  tutorId                               String
+  learnerProfileId                      String
+  subjectId                             String
+  topic                                 String
+  scheduledStart                        DateTime
+  scheduledEnd                          DateTime
+  actualDurationMinutes                 Int?
+  meetingProvider                       String
+  meetingReference                      String // never exposed publicly
+  supervisionRequired                   Boolean           @default(false)
+  status                                SessionStatus     @default(SCHEDULED)
+  tutorCompletionConfirmed              Boolean           @default(false)
+  learnerOrGuardianCompletionConfirmed  Boolean           @default(false)
+  disputeReason                         String?
+  reminderSentAt                        DateTime?
+  completedAt                           DateTime?
+  createdAt                             DateTime          @default(now())
+  updatedAt                             DateTime          @updatedAt
+  sessionRequest                        SessionRequest    @relation(fields: [sessionRequestId], references: [id], onDelete: Cascade)
+  tutor                                 TutorProfile      @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+  learnerProfile                        LearnerProfile    @relation(fields: [learnerProfileId], references: [id], onDelete: Cascade)
+  subject                               Subject           @relation(fields: [subjectId], references: [id])
+  completion                            SessionCompletion?
+  attendance                            SessionAttendance[]
+  feedback                              SessionFeedback[]
+  contribution                          VolunteerContribution?
+  reports                               SafetyReport[]
+
+  @@index([tutorId, scheduledStart])
+  @@index([learnerProfileId, scheduledStart])
+  @@index([status])
+}
+
+model SessionCompletion {
+  id                String          @id @default(cuid())
+  sessionId         String          @unique
+  topicCovered      String
+  conceptsExplained String
+  durationMinutes   Int
+  summary           String
+  nextTopic         String
+  submittedById     String
+  createdAt         DateTime        @default(now())
+  session           LearningSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+model SessionAttendance {
+  id               String           @id @default(cuid())
+  sessionId        String
+  participantId    String
+  attendanceStatus AttendanceStatus
+  confirmedAt      DateTime         @default(now())
+  session          LearningSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participant      User             @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, participantId])
+}
+
+model SessionFeedback {
+  id                String           @id @default(cuid())
+  sessionId         String
+  submittedById     String
+  rating            Int // overall: was the tutor helpful? (1-5)
+  clarityRating     Int // was the topic explained clearly? (1-5)
+  helpfulnessRating Int // did you understand something new? (1-5)
+  wantsAnotherSession Boolean        @default(false)
+  comments          String?
+  moderationStatus  ModerationStatus @default(VISIBLE)
+  createdAt         DateTime         @default(now())
+  session           LearningSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  submittedBy       User             @relation(fields: [submittedById], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, submittedById])
+}
+
+// ───────────────────────────── Recognition ─────────────────────────────
+
+model VolunteerContribution {
+  id                 String             @id @default(cuid())
+  tutorId            String
+  sessionId          String             @unique // one contribution per session, ever
+  confirmedMinutes   Int
+  confirmationStatus ContributionStatus @default(CONFIRMED)
+  createdAt          DateTime           @default(now())
+  tutor              TutorProfile       @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+  session            LearningSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([tutorId, confirmationStatus])
+}
+
+model Badge {
+  id                String             @id @default(cuid())
+  name              String             @unique
+  description       String
+  thresholdType     BadgeThresholdType
+  thresholdValue    Int
+  minAverageRating  Float?
+  createdAt         DateTime           @default(now())
+  awards            UserBadge[]
+}
+
+model UserBadge {
+  id        String   @id @default(cuid())
+  userId    String
+  badgeId   String
+  awardedAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  badge     Badge    @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, badgeId])
+}
+
+model VolunteerCertificate {
+  id            String   @id @default(cuid())
+  code          String   @unique
+  userId        String
+  volunteerName String
+  totalMinutes  Int
+  sessionsCount Int
+  subjects      String[]
+  periodStart   DateTime
+  periodEnd     DateTime
+  issuedAt      DateTime @default(now())
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ───────────────────────────── Communication & safety ─────────────────────────────
+
+model Notification {
+  id               String           @id @default(cuid())
+  userId           String
+  title            String
+  description      String
+  notificationType NotificationType
+  link             String?
+  readStatus       Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readStatus])
+}
+
+model SafetyReport {
+  id                  String          @id @default(cuid())
+  reference           String          @unique
+  reporterId          String
+  reportedUserId      String?
+  sessionId           String?
+  category            ReportCategory
+  description         String
+  status              ReportStatus    @default(SUBMITTED)
+  assignedModeratorId String?
+  moderatorNotes      String?
+  resolution          String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+  resolvedAt          DateTime?
+  reporter            User            @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUser        User?           @relation("ReportedUser", fields: [reportedUserId], references: [id])
+  assignedModerator   User?           @relation("AssignedModerator", fields: [assignedModeratorId], references: [id])
+  session             LearningSession? @relation(fields: [sessionId], references: [id])
+
+  @@index([status])
+}
+
+// ───────────────────────────── Community ─────────────────────────────
+
+model Campaign {
+  id             String                 @id @default(cuid())
+  title          String
+  description    String
+  subjectId      String?
+  targetSessions Int
+  startDate      DateTime
+  endDate        DateTime
+  status         CampaignStatus         @default(ACTIVE)
+  createdById    String
+  createdAt      DateTime               @default(now())
+  subject        Subject?               @relation(fields: [subjectId], references: [id])
+  createdBy      User                   @relation(fields: [createdById], references: [id])
+  registrations  CampaignRegistration[]
+}
+
+model CampaignRegistration {
+  id         String       @id @default(cuid())
+  campaignId String
+  tutorId    String
+  createdAt  DateTime     @default(now())
+  campaign   Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  tutor      TutorProfile @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, tutorId])
+}
+
+model Story {
+  id              String    @id @default(cuid())
+  title           String
+  body            String
+  attribution     String // e.g. "A volunteer tutor from Pune" – never a minor's identity
+  kind            StoryKind @default(ILLUSTRATIVE)
+  consentRecorded Boolean   @default(false)
+  published       Boolean   @default(false)
+  createdById     String
+  createdAt       DateTime  @default(now())
+  createdBy       User      @relation(fields: [createdById], references: [id])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
