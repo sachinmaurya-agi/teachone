@@ -6,7 +6,7 @@ TeachOne is a free, community-powered volunteer tutoring platform. Learners (or 
 
 There are no payments, subscriptions or commissions, and the whole platform runs on free hosting tiers.
 
-**Live site:** LIVE_URL_PLACEHOLDER
+**Live site:** https://teachone.vercel.app
 
 ---
 
@@ -36,7 +36,7 @@ There are no payments, subscriptions or commissions, and the whole platform runs
 
 - **Next.js 15 (App Router), React 19, TypeScript**
 - **Tailwind CSS v4**, shadcn/ui-style components (`class-variance-authority` + `tailwind-merge`, in `src/components/ui.tsx`), **Lucide** icons, **Recharts**
-- **PostgreSQL** with **Prisma ORM**, **Zod** validation on the server
+- **PostgreSQL** with **Prisma ORM** (through Neon's serverless driver in production), **Zod** validation on the server
 - Authentication: a small, self-contained session system (bcrypt, hashed session tokens in HTTP-only cookies), equivalent to Auth.js credentials sign-in, with email verification and password reset
 - Email: **Nodemailer** (any SMTP provider). Meetings: **Jitsi Meet** (free, no API key)
 - Tests: **Vitest** (unit and integration against real Postgres) and **Playwright** (end-to-end, desktop and mobile)
@@ -120,7 +120,9 @@ Cost: **$0** for you and for every user. Nothing in TeachOne needs a paid API.
 
    Then log in on the live site, change the temporary password under **Settings**, and fill in the support email and safeguarding contact under **Admin → Settings**. Further moderators and administrators can be promoted under **Admin → Users**.
 
-Session reminders run daily through `vercel.json` (`/api/cron/reminders`, authorised with `CRON_SECRET`).
+Session reminders run daily through `vercel.json` (`/api/cron/reminders`, authorised with `CRON_SECRET`). `/api/health` returns `{"status":"ok"}` when the app can reach its database, so you can point a free uptime monitor at it.
+
+When `DATABASE_URL` points at Neon, `src/lib/db.ts` uses Neon's serverless driver (WebSockets), which suits short-lived serverless functions. Other databases, such as the local one, use Prisma's standard connection.
 
 ### Setting up email
 

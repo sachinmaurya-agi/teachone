@@ -1,0 +1,11 @@
+# Never upload local environment files, databases or test output to Vercel.
+.env*
+!.env.example
+.local-db
+*.log
+node_modules
+.next
+coverage
+playwright-report
+test-results
+*.tsbuildinfo
